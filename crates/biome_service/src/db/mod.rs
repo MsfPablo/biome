@@ -283,6 +283,12 @@ impl WorkspaceDb {
         self.settings_queries.database()
     }
 
+    /// Uses an operation-local file map while retaining the workspace's other data.
+    pub(crate) fn with_local_files(mut self) -> Self {
+        self.files = Arc::default();
+        self
+    }
+
     /// Runs a write operation on the module data.
     ///
     /// The Salsa write starts before the data changes, so a read operation
@@ -1004,6 +1010,26 @@ mod tests {
 
     fn settings_query_execution_count(db: &WorkspaceDb, events: &Events) -> usize {
         function_query_will_execute_count_by_name(db, "test_settings_query", &take_events(events))
+    }
+
+    #[test]
+    fn local_files_are_isolated_from_the_workspace() {
+        let db = WorkspaceDb::default();
+        let mut local_db = db.clone().with_local_files();
+        let path = Utf8Path::new("stdin.ts");
+        let file_source_index = local_db.insert_source(JsFileSource::ts().into());
+        let parsed = ParsedSource::new(
+            &local_db,
+            path.to_path_buf(),
+            parse_js("let value = 1;"),
+            file_source_index,
+            Vec::new(),
+        );
+
+        local_db.insert_file(path, parsed);
+
+        assert!(local_db.get_parsed_source(path).is_some());
+        assert!(db.get_parsed_source(path).is_none());
     }
 
     fn assert_single_project_in_sync(db: &WorkspaceDb, project_key: ProjectKey) -> ProjectInput {

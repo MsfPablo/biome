@@ -1183,7 +1183,7 @@ impl WorkspaceServerWithDb<'_> {
         let file_source = language.unwrap_or(file_source);
 
         let mut snippet_cache = NodeCache::default();
-        let snippets = if DocumentFileSource::can_contain_embeds(
+        let embedded_snippets = if DocumentFileSource::can_contain_embeds(
             path.as_path(),
             settings.as_ref().experimental_full_html_support_enabled(),
         ) {
@@ -1196,21 +1196,48 @@ impl WorkspaceServerWithDb<'_> {
             )?
         } else {
             Vec::new()
-        }
-        .into_iter()
-        .map(
-            |(parse, content, file_source)| ParsedSnippetOrigin::Interned {
-                parse,
-                content,
-                file_source,
-            },
-        )
-        .collect();
+        };
+
+        let mut db = self.get_db().into_untracked_db().with_local_files();
+        let document_source_index = db.insert_source(file_source);
+        let parsed_snippets = embedded_snippets
+            .iter()
+            .map(|(parse, content, file_source)| {
+                let file_source_index = db.insert_source(*file_source);
+                ParsedSnippet::new(
+                    &db,
+                    parse.clone(),
+                    content.element_range,
+                    content.content_range,
+                    content.content_offset,
+                    file_source_index,
+                )
+            })
+            .collect();
+        let parsed_source = ParsedSource::new(
+            &db,
+            path.to_path_buf(),
+            any_parse.clone(),
+            document_source_index,
+            parsed_snippets,
+        );
+        db.insert_file(path.as_path(), parsed_source);
+
+        let snippets = embedded_snippets
+            .into_iter()
+            .map(
+                |(parse, content, file_source)| ParsedSnippetOrigin::Interned {
+                    parse,
+                    content,
+                    file_source,
+                },
+            )
+            .collect();
 
         Ok(ProcessFileState {
             parsed: ParsedOrigin::interned_document(any_parse, snippets),
             file_source,
-            db: self.get_db().into_untracked_db(),
+            db,
         })
     }
 
